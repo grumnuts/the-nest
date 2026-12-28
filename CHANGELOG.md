@@ -1,5 +1,25 @@
 ## [Unreleased]
 
+> **Upgrading:** everyone has to sign in again once after this update. Back up `the_nest.db` first, and check that `DOCKER_ENV=true` is set — without it the database is not in your volume and is lost when the container is replaced.
+
+### 🔒 Security
+- **Fixed unauthenticated file access** — a crafted `/assets/` URL could download any file the server can read, including the database with everyone's password hashes. If your instance is reachable from the internet, change `JWT_SECRET` and everyone's passwords after updating (other people's under Settings → Users; there is no screen for your own yet, so use the emergency password reset)
+- **Sessions now end when they should** — changing or resetting a password, changing a role or deleting a user signs that user out everywhere. The device you change your own password on stays signed in
+- **Only owners can grant or remove the owner role** — admins could make themselves owner. The last owner can no longer be demoted or deleted
+- **Tighter sign-in limit** — 10 failed attempts per username and 50 in total per IP address every 15 minutes (was 100 attempts of any kind). Successful sign-ins don't count, and one person's mistakes don't lock out the rest of the household
+- **Correct client addresses behind a proxy** — rate limits and the audit log now use the real address behind Cloudflare Tunnel or another proxy on a private address, and ignore addresses made up by the client. Set `TRUST_PROXY` for other setups
+- **Minimum password length enforced everywhere** — changing your own password had no minimum; all passwords now need 8 to 128 characters
+- **Added a Content-Security-Policy** — the app can only load its own scripts and styles
+- **Updated dependencies with known vulnerabilities** and moved the Docker image from Node 18 (no longer supported) to Node 26 LTS
+
+### 🐛 Bug Fixes
+- **Fixed owners turning back into admins** — every health check reset all owners except the first user to admin. Anyone you made an owner before this update is an admin now and needs to be made owner again
+- **Fixed list admins being able to change other lists** — completions could be deleted and tasks reordered in lists the user has no access to
+- **Fixed a server crash** when a password change request had no current password
+
+### ⚒️ Enhancements
+- **Added server tests** — run `npm test` in `server/`
+
 ## [v1.3.4] - 2026-04-14
 
 ### 🐛 Bug Fixes
