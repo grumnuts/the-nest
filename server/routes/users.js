@@ -9,8 +9,9 @@ const db = new Database();
 
 // Get all users (any authenticated user)
 router.get('/', authenticateToken, (req, res) => {
-  // Get all users with role field and names
-  db.db.all('SELECT id, username, email, first_name, last_name, is_admin, role, created_at FROM users', [], (err, users) => {
+  // Get all users with role field and names. Only admins see who uses MFA
+  const mfaColumn = hasAdminPrivileges(req.user) ? ', mfa_enabled' : '';
+  db.db.all(`SELECT id, username, email, first_name, last_name, is_admin, role, created_at${mfaColumn} FROM users`, [], (err, users) => {
     if (err) {
       return res.status(500).json({ error: 'Error fetching users' });
     }
@@ -251,6 +252,38 @@ router.delete('/:id', authenticateToken, (req, res) => {
         res.json({ message: 'User deleted successfully' });
         logAuditEvent(db, 'user.deleted', req, { targetUserId: parseInt(id), targetUsername: targetUser.username });
       });
+    });
+  });
+});
+
+// Turn off a user's MFA when they have lost their device and recovery codes (admin only)
+router.delete('/:id/mfa', authenticateToken, (req, res) => {
+  const targetId = parseInt(req.params.id);
+
+  if (!hasAdminPrivileges(req.user)) {
+    return res.status(403).json({ error: 'Access denied' });
+  }
+
+  // Turning off your own needs a code
+  if (targetId === req.user.userId) {
+    return res.status(403).json({ error: 'Turn off your own two-factor authentication in your profile' });
+  }
+
+  db.getUserById(targetId, (err, targetUser) => {
+    if (err) return res.status(500).json({ error: 'Error checking target user' });
+    if (!targetUser) return res.status(404).json({ error: 'User not found' });
+
+    if ((targetUser.role === 'owner' || targetId === 1) && !hasOwnerPrivileges(req.user)) {
+      return res.status(403).json({ error: 'Only owners can edit owner accounts' });
+    }
+
+    db.disableMfa(targetId, true, (err) => {
+      if (err) {
+        return res.status(500).json({ error: 'Error resetting two-factor authentication' });
+      }
+
+      res.json({ message: 'Two-factor authentication reset successfully' });
+      logAuditEvent(db, 'user.mfa_reset', req, { targetUserId: targetId, targetUsername: targetUser.username });
     });
   });
 });

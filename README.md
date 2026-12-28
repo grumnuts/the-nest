@@ -9,6 +9,7 @@ A task tracking platform for housemates and families to manage chores and tasks 
 - **Repeating Tasks** — Tasks that can be completed multiple times per period
 - **Goal System** — Track progress by task count, time, or percentage
 - **Multi-User** — Owner, Admin, and User roles with per-list and per-task permissions
+- **Two-Factor Authentication** — Optional, with any authenticator app
 - **Mobile Friendly** — Responsive design for phones, tablets, and desktop
 
 ## Quick Start
@@ -108,6 +109,15 @@ docker logs the-nest
 - All database queries use parameterized statements (SQL injection protection)
 - Input is validated and sanitized on all endpoints
 
+## Two-Factor Authentication
+
+Anyone can turn it on in Settings → Profile. Signing in then also needs a code from an authenticator app (1Password, Google Authenticator, Authy, etc.), or one of the 10 recovery codes shown once during setup. Each recovery code works once.
+
+- **Lost your device?** Sign in with a recovery code, then turn two-factor off and on again to set up the new device
+- **Lost the recovery codes too?** An owner or admin can use Settings → Users → Edit → Reset Two-Factor (only owners can do this for owners). This signs the user out everywhere
+- **Nobody can sign in?** The emergency password reset below also turns off two-factor for that user
+- **Changing `JWT_SECRET`** — the authenticator keys are encrypted with a key derived from it, so existing codes stop working. Recovery codes still work: sign in with one, then turn two-factor off (with another one) and on again. To avoid this, turn two-factor off before changing the secret
+
 ## Data & Backups
 
 Data is stored in `/app/data` inside the container. Mount a volume to persist it.
@@ -130,7 +140,7 @@ GET /api/health → {"status":"OK","database":"CONNECTED"}
 
 ## Emergency Password Reset
 
-If you get locked out of your admin account, you can reset the password using environment variables:
+If you get locked out of your admin account, you can reset the password using environment variables. This also turns off two-factor authentication for that user, so set it up again afterwards.
 
 ### Step 1: Activate Emergency Reset
 
@@ -165,6 +175,7 @@ You should see:
 🚨 🚨 🚨 EMERGENCY PASSWORD RESET 🚨 🚨 🚨
 🔐 User: YOUR_USERNAME
 ✅ Password reset successful for: YOUR_USERNAME
+🔓 Two-factor authentication is off for this user
 🔑 New password is now active
 ⚠️  IMPORTANT: Remove EMERGENCY_RESET_* environment variables immediately
 ⚠️  Then restart the server

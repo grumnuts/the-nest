@@ -276,6 +276,17 @@ class Database {
         }
       });
 
+      // Add two-factor authentication columns to users table. mfa_secret is encrypted and
+      // mfa_recovery_hashes holds the hashes of the unused recovery codes
+      ['mfa_enabled INTEGER NOT NULL DEFAULT 0', 'mfa_secret TEXT',
+        'mfa_last_step INTEGER NOT NULL DEFAULT 0', 'mfa_recovery_hashes TEXT'].forEach((column) => {
+        this.db.run(`ALTER TABLE users ADD COLUMN ${column}`, (err) => {
+          if (err && !err.message.includes('duplicate column name')) {
+            console.error(`Error adding ${column.split(' ')[0]} column to users:`, err);
+          }
+        });
+      });
+
       // Only owners can grant the owner role, so make sure an existing database has one
       this.db.run(`UPDATE users SET role = 'owner'
         WHERE id = (SELECT MIN(id) FROM users WHERE is_admin = 1)
@@ -432,6 +443,49 @@ class Database {
       callback(err, this ? this.changes : 0);
     });
     stmt.finalize();
+  }
+
+  // Two-factor authentication methods
+  runForChanges(sql, params, callback) {
+    this.db.run(sql, params, function(err) {
+      callback(err, this ? this.changes : 0);
+    });
+  }
+
+  // Store a secret that is not in use until enableMfa confirms it
+  setPendingMfaSecret(userId, encryptedSecret, callback) {
+    this.runForChanges('UPDATE users SET mfa_secret = ? WHERE id = ? AND mfa_enabled = 0', [encryptedSecret, userId], callback);
+  }
+
+  // Also invalidates the user's existing tokens. The secret must still be the one that was confirmed
+  enableMfa(userId, encryptedSecret, step, recoveryHashes, callback) {
+    this.runForChanges(`
+      UPDATE users
+      SET mfa_enabled = 1, mfa_last_step = ?, mfa_recovery_hashes = ?, token_version = token_version + 1
+      WHERE id = ? AND mfa_enabled = 0 AND mfa_secret = ?
+    `, [step, recoveryHashes.join(' '), userId, encryptedSecret], callback);
+  }
+
+  // endSessions also invalidates the user's existing tokens
+  disableMfa(userId, endSessions, callback) {
+    this.runForChanges(`
+      UPDATE users
+      SET mfa_enabled = 0, mfa_secret = NULL, mfa_last_step = 0, mfa_recovery_hashes = NULL, token_version = token_version + ?
+      WHERE id = ?
+    `, [endSessions ? 1 : 0, userId], callback);
+  }
+
+  // Changes nothing if this or a later time step was already used
+  useMfaStep(userId, step, callback) {
+    this.runForChanges('UPDATE users SET mfa_last_step = ? WHERE id = ? AND mfa_enabled = 1 AND mfa_last_step < ?', [step, userId, step], callback);
+  }
+
+  // Removes the code's hash; changes nothing if it was not there
+  useMfaRecoveryCode(userId, hash, callback) {
+    this.runForChanges(`
+      UPDATE users SET mfa_recovery_hashes = REPLACE(mfa_recovery_hashes, ?, '')
+      WHERE id = ? AND mfa_enabled = 1 AND INSTR(mfa_recovery_hashes, ?) > 0
+    `, [hash, userId, hash], callback);
   }
 
   // Admin edit of a whole account in one statement. passwordHash is null to keep the current password.
