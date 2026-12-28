@@ -42,6 +42,10 @@ router.post('/', authenticateToken, (req, res) => {
     if (password.length < 8) {
       return res.status(400).json({ error: 'Password must be at least 8 characters' });
     }
+
+    if (role === 'owner' && !hasOwnerPrivileges(user)) {
+      return res.status(403).json({ error: 'Only owners can grant the owner role' });
+    }
     
     // Check if user already exists
     db.db.get('SELECT id FROM users WHERE username = ? OR email = ?', [username, email], (err, existingUser) => {
@@ -123,6 +127,10 @@ router.put('/:id', authenticateToken, (req, res) => {
       if (targetUser.role === 'owner' && !hasOwnerPrivileges(adminUser)) {
         return res.status(403).json({ error: 'Only owners can edit owner accounts' });
       }
+
+      if (role === 'owner' && !hasOwnerPrivileges(adminUser)) {
+        return res.status(403).json({ error: 'Only owners can grant the owner role' });
+      }
       
       // Validate input
       if (!username || !email) {
@@ -152,6 +160,10 @@ router.put('/:id', authenticateToken, (req, res) => {
           }, (err, changes) => {
             if (err) {
               return res.status(500).json({ error: 'Error updating user' });
+            }
+
+            if (changes === 0) {
+              return res.status(400).json({ error: 'Cannot remove the last owner' });
             }
 
             logAuditEvent(db, 'user.updated', req, {
@@ -227,9 +239,13 @@ router.delete('/:id', authenticateToken, (req, res) => {
       }
 
       // Delete user
-      db.db.run('DELETE FROM users WHERE id = ?', [id], function(err) {
+      db.deleteUser(targetUser.id, (err, changes) => {
         if (err) {
           return res.status(500).json({ error: 'Error deleting user' });
+        }
+
+        if (changes === 0) {
+          return res.status(400).json({ error: 'Cannot remove the last owner' });
         }
 
         res.json({ message: 'User deleted successfully' });

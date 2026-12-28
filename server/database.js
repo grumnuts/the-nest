@@ -276,6 +276,15 @@ class Database {
         }
       });
 
+      // Only owners can grant the owner role, so make sure an existing database has one
+      this.db.run(`UPDATE users SET role = 'owner'
+        WHERE id = (SELECT MIN(id) FROM users WHERE is_admin = 1)
+        AND NOT EXISTS (SELECT 1 FROM users WHERE role = 'owner')`, (err) => {
+        if (err) {
+          console.error('Error ensuring an owner exists:', err);
+        }
+      });
+
       // Add first_name and last_name columns to users table for user names feature
       this.db.run(`ALTER TABLE users ADD COLUMN first_name TEXT`, (err) => {
         if (err && !err.message.includes('duplicate column name')) {
@@ -427,6 +436,7 @@ class Database {
 
   // Admin edit of a whole account in one statement. passwordHash is null to keep the current password.
   // A new password or role invalidates the user's existing tokens.
+  // Changes nothing (changes === 0) if it would leave no owner.
   updateUserAccount(userId, { username, email, firstName, lastName, role, passwordHash }, callback) {
     const isAdmin = (role === 'admin' || role === 'owner') ? 1 : 0;
     const stmt = this.db.prepare(`
@@ -435,8 +445,21 @@ class Database {
           token_version = token_version + (? IS NOT NULL OR role IS NOT ?),
           password_hash = COALESCE(?, password_hash), role = ?, is_admin = ?, updated_at = ?
       WHERE id = ?
+      AND (role IS NOT 'owner' OR ? = 'owner' OR (SELECT COUNT(*) FROM users WHERE role = 'owner') > 1)
     `);
-    stmt.run([username, email, firstName, lastName, passwordHash, role, passwordHash, role, isAdmin, localNow(), userId], function(err) {
+    stmt.run([username, email, firstName, lastName, passwordHash, role, passwordHash, role, isAdmin, localNow(), userId, role], function(err) {
+      callback(err, this ? this.changes : 0);
+    });
+    stmt.finalize();
+  }
+
+  // Deletes nothing (changes === 0) if it would leave no owner
+  deleteUser(userId, callback) {
+    const stmt = this.db.prepare(`
+      DELETE FROM users WHERE id = ?
+      AND (role IS NOT 'owner' OR (SELECT COUNT(*) FROM users WHERE role = 'owner') > 1)
+    `);
+    stmt.run([userId], function(err) {
       callback(err, this ? this.changes : 0);
     });
     stmt.finalize();
