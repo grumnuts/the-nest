@@ -1,7 +1,6 @@
 const express = require('express');
 const bcrypt = require('bcryptjs');
-const jwt = require('jsonwebtoken');
-const { validateLogin, authenticateToken, JWT_SECRET } = require('../middleware/auth');
+const { validateLogin, authenticateToken, publicUser, signToken } = require('../middleware/auth');
 const { logAuditEvent, getClientIp } = require('../middleware/audit');
 const Database = require('../database');
 
@@ -41,44 +40,19 @@ router.post('/login', validateLogin, (req, res) => {
       }
 
       // Generate JWT token
-      const token = jwt.sign(
-        { 
-          userId: user.id, 
-          username: user.username, 
-          email: user.email, 
-          first_name: user.first_name,
-          last_name: user.last_name,
-          role: user.role || (user.is_admin ? 'admin' : 'user'), // Use new role field or fallback to is_admin
-          is_admin: user.is_admin, // Keep for backward compatibility
-          hide_goals: user.hide_goals, 
-          hide_completed_tasks: user.hide_completed_tasks 
-        },
-        JWT_SECRET,
-        { expiresIn: '30d' }
-      );
+      const token = signToken(user);
 
       res.json({
         message: 'Login successful',
         token,
-        user: {
-          id: user.id,
-          userId: user.id, // Keep for backward compatibility
-          username: user.username,
-          email: user.email,
-          first_name: user.first_name,
-          last_name: user.last_name,
-          role: user.role || (user.is_admin ? 'admin' : 'user'),
-          is_admin: user.is_admin, // Keep for backward compatibility
-          hide_goals: user.hide_goals,
-          hide_completed_tasks: user.hide_completed_tasks
-        }
+        user: { id: user.id, ...publicUser(user) }
       });
       auditLogin('user.login', user.id, {});
     });
   });
 });
 
-// Logout — client-side token removal is sufficient for stateless JWT,
+// Logout — client-side token removal is sufficient for this device,
 // but this endpoint exists so clients have a clean place to call on logout
 router.post('/logout', authenticateToken, (req, res) => {
   logAuditEvent(db, 'user.logout', req, {});
@@ -88,18 +62,7 @@ router.post('/logout', authenticateToken, (req, res) => {
 // Verify token
 router.get('/verify', authenticateToken, (req, res) => {
   res.json({
-    user: {
-      id: req.user.userId,
-      userId: req.user.userId, // Keep for backward compatibility
-      username: req.user.username,
-      email: req.user.email,
-      first_name: req.user.first_name,
-      last_name: req.user.last_name,
-      role: req.user.role || (req.user.is_admin ? 'admin' : 'user'),
-      is_admin: req.user.is_admin, // Keep for backward compatibility
-      hide_goals: req.user.hide_goals,
-      hide_completed_tasks: req.user.hide_completed_tasks
-    }
+    user: { id: req.user.userId, ...req.user }
   });
 });
 
@@ -162,37 +125,12 @@ router.post('/change-username', authenticateToken, async (req, res) => {
             }
 
             // Generate new JWT token with updated username
-            const token = jwt.sign(
-              { 
-                userId: updatedUser.id, 
-                username: updatedUser.username, 
-                email: updatedUser.email,
-                first_name: updatedUser.first_name,
-                last_name: updatedUser.last_name,
-                role: updatedUser.role || (updatedUser.is_admin ? 'admin' : 'user'),
-                is_admin: updatedUser.is_admin, 
-                hide_goals: updatedUser.hide_goals,
-                hide_completed_tasks: updatedUser.hide_completed_tasks
-              },
-              JWT_SECRET,
-              { expiresIn: '30d' }
-            );
+            const token = signToken(updatedUser);
 
             res.json({
               message: 'Username updated successfully',
               token,
-              user: {
-                id: updatedUser.id,
-                userId: updatedUser.id,
-                username: updatedUser.username,
-                email: updatedUser.email,
-                first_name: updatedUser.first_name,
-                last_name: updatedUser.last_name,
-                role: updatedUser.role || (updatedUser.is_admin ? 'admin' : 'user'),
-                is_admin: updatedUser.is_admin,
-                hide_goals: updatedUser.hide_goals,
-                hide_completed_tasks: updatedUser.hide_completed_tasks
-              }
+              user: { id: updatedUser.id, ...publicUser(updatedUser) }
             });
             logAuditEvent(db, 'user.username_changed', req, { oldUsername: user.username, newUsername });
           });
@@ -241,8 +179,15 @@ router.post('/change-password', authenticateToken, async (req, res) => {
           return res.status(404).json({ error: 'User not found' });
         }
 
-        res.json({ message: 'Password updated successfully' });
-        logAuditEvent(db, 'user.password_changed', req, {});
+        // Existing tokens no longer work, so give this device a new one
+        db.getUserById(userId, (err, updatedUser) => {
+          if (err || !updatedUser) {
+            return res.status(500).json({ error: 'Error fetching updated user data' });
+          }
+
+          res.json({ message: 'Password updated successfully', token: signToken(updatedUser) });
+          logAuditEvent(db, 'user.password_changed', req, {});
+        });
       });
     });
   } catch (error) {
@@ -312,37 +257,12 @@ router.post('/change-email', authenticateToken, async (req, res) => {
             }
 
             // Generate new JWT token with updated email
-            const token = jwt.sign(
-              { 
-                userId: updatedUser.id, 
-                username: updatedUser.username, 
-                email: updatedUser.email,
-                first_name: updatedUser.first_name,
-                last_name: updatedUser.last_name,
-                role: updatedUser.role || (updatedUser.is_admin ? 'admin' : 'user'),
-                is_admin: updatedUser.is_admin, 
-                hide_goals: updatedUser.hide_goals,
-                hide_completed_tasks: updatedUser.hide_completed_tasks
-              },
-              JWT_SECRET,
-              { expiresIn: '30d' }
-            );
+            const token = signToken(updatedUser);
 
             res.json({
               message: 'Email updated successfully',
               token,
-              user: {
-                id: updatedUser.id,
-                userId: updatedUser.id,
-                username: updatedUser.username,
-                email: updatedUser.email,
-                first_name: updatedUser.first_name,
-                last_name: updatedUser.last_name,
-                role: updatedUser.role || (updatedUser.is_admin ? 'admin' : 'user'),
-                is_admin: updatedUser.is_admin,
-                hide_goals: updatedUser.hide_goals,
-                hide_completed_tasks: updatedUser.hide_completed_tasks
-              }
+              user: { id: updatedUser.id, ...publicUser(updatedUser) }
             });
             logAuditEvent(db, 'user.email_changed', req, { oldEmail: user.email, newEmail });
           });
@@ -469,37 +389,12 @@ router.post('/update-profile', authenticateToken, async (req, res) => {
 
             try {
               // Generate new JWT token with updated profile
-              const token = jwt.sign(
-                { 
-                  userId: updatedUser.id, 
-                  username: updatedUser.username, 
-                  email: updatedUser.email,
-                  first_name: updatedUser.first_name,
-                  last_name: updatedUser.last_name,
-                  role: updatedUser.role || (updatedUser.is_admin ? 'admin' : 'user'),
-                  is_admin: updatedUser.is_admin, 
-                  hide_goals: updatedUser.hide_goals,
-                  hide_completed_tasks: updatedUser.hide_completed_tasks
-                },
-                JWT_SECRET,
-                { expiresIn: '30d' }
-              );
+              const token = signToken(updatedUser);
 
               sendResponse(200, {
                 message: 'Profile updated successfully',
                 token,
-                user: {
-                  id: updatedUser.id,
-                  userId: updatedUser.id,
-                  username: updatedUser.username,
-                  email: updatedUser.email,
-                  first_name: updatedUser.first_name,
-                  last_name: updatedUser.last_name,
-                  role: updatedUser.role || (updatedUser.is_admin ? 'admin' : 'user'),
-                  is_admin: updatedUser.is_admin,
-                  hide_goals: updatedUser.hide_goals,
-                  hide_completed_tasks: updatedUser.hide_completed_tasks
-                }
+                user: { id: updatedUser.id, ...publicUser(updatedUser) }
               });
               logAuditEvent(db, 'user.profile_updated', req, {
                 username: newUsername,

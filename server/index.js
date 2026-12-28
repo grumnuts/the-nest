@@ -179,8 +179,7 @@ const checkEmergencyReset = async () => {
       const hashedPassword = await bcrypt.hash(newPassword, 12);
 
       await new Promise((resolve, reject) => {
-        db.db.run('UPDATE users SET password_hash = ? WHERE username = ?',
-          [hashedPassword, targetUser], (err) => {
+        db.updateUserPassword(user.id, hashedPassword, (err) => {
           if (err) reject(err);
           else resolve();
         });
@@ -198,14 +197,16 @@ const checkEmergencyReset = async () => {
   }
 };
 
-// Start server
-app.listen(PORT, async () => {
-  console.log(`Server listening on port ${PORT}`);
+// Start server (not when loaded by the tests)
+if (require.main === module) {
+  app.listen(PORT, async () => {
+    console.log(`Server listening on port ${PORT}`);
 
-  await new Promise(resolve => setTimeout(resolve, 1000));
-  await checkEmergencyReset();
+    await new Promise(resolve => setTimeout(resolve, 1000));
+    await checkEmergencyReset();
 
-  console.log(`Server ready at http://localhost:${PORT}`);
-});
+    console.log(`Server ready at http://localhost:${PORT}`);
+  });
+}
 
 module.exports = app;

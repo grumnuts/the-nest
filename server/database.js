@@ -18,7 +18,8 @@ function localNow() {
 // Use /app/data directory in Docker, local directory otherwise
 // Rely on explicit DOCKER_ENV flag rather than heuristics
 const isDocker = process.env.DOCKER_ENV === 'true';
-const dataDir = isDocker ? '/app/data' : __dirname;
+// NEST_DATA_DIR overrides both, so tests never touch a real database
+const dataDir = process.env.NEST_DATA_DIR || (isDocker ? '/app/data' : __dirname);
 const dbPath = path.join(dataDir, 'the_nest.db');
 try {
   if (!fs.existsSync(dataDir)) {
@@ -268,6 +269,13 @@ class Database {
         }
       });
 
+      // Add token_version column to users table — bumped to invalidate a user's existing tokens
+      this.db.run(`ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 0`, (err) => {
+        if (err && !err.message.includes('duplicate column name')) {
+          console.error('Error adding token_version column to users:', err);
+        }
+      });
+
       // Add first_name and last_name columns to users table for user names feature
       this.db.run(`ALTER TABLE users ADD COLUMN first_name TEXT`, (err) => {
         if (err && !err.message.includes('duplicate column name')) {
@@ -400,8 +408,9 @@ class Database {
     stmt.finalize();
   }
 
+  // Changing the password also invalidates the user's existing tokens
   updateUserPassword(userId, newPasswordHash, callback) {
-    const stmt = this.db.prepare('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?');
+    const stmt = this.db.prepare('UPDATE users SET password_hash = ?, token_version = token_version + 1, updated_at = ? WHERE id = ?');
     stmt.run([newPasswordHash, localNow(), userId], function(err) {
       callback(err, this ? this.changes : 0);
     });
@@ -411,6 +420,23 @@ class Database {
   updateUser(userId, username, email, firstName = null, lastName = null, callback) {
     const stmt = this.db.prepare('UPDATE users SET username = ?, email = ?, first_name = ?, last_name = ?, updated_at = ? WHERE id = ?');
     stmt.run([username, email, firstName, lastName, localNow(), userId], function(err) {
+      callback(err, this ? this.changes : 0);
+    });
+    stmt.finalize();
+  }
+
+  // Admin edit of a whole account in one statement. passwordHash is null to keep the current password.
+  // A new password or role invalidates the user's existing tokens.
+  updateUserAccount(userId, { username, email, firstName, lastName, role, passwordHash }, callback) {
+    const isAdmin = (role === 'admin' || role === 'owner') ? 1 : 0;
+    const stmt = this.db.prepare(`
+      UPDATE users
+      SET username = ?, email = ?, first_name = ?, last_name = ?,
+          token_version = token_version + (? IS NOT NULL OR role IS NOT ?),
+          password_hash = COALESCE(?, password_hash), role = ?, is_admin = ?, updated_at = ?
+      WHERE id = ?
+    `);
+    stmt.run([username, email, firstName, lastName, passwordHash, role, passwordHash, role, isAdmin, localNow(), userId], function(err) {
       callback(err, this ? this.changes : 0);
     });
     stmt.finalize();

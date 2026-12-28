@@ -631,6 +631,12 @@ const Settings = () => {
                                 firstName: newUser.firstName || undefined,
                                 lastName: newUser.lastName || undefined
                               });
+                              if (response.data.token) {
+                                // Editing your own account signs out other devices, not this one
+                                localStorage.setItem('token', response.data.token);
+                                axios.defaults.headers.common['Authorization'] = `Bearer ${response.data.token}`;
+                                updateUser(response.data.user);
+                              }
                               fetchUsers();
                               setShowAddUser(false);
                               cancelEdit();

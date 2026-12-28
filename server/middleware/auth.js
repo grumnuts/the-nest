@@ -1,5 +1,6 @@
 const jwt = require('jsonwebtoken');
 const { body, validationResult } = require('express-validator');
+const Database = require('../database');
 
 // Fail fast if JWT_SECRET is missing or using the insecure default
 if (!process.env.JWT_SECRET || process.env.JWT_SECRET === 'your-secret-key-change-in-production') {
@@ -10,7 +11,29 @@ if (!process.env.JWT_SECRET || process.env.JWT_SECRET === 'your-secret-key-chang
 
 const JWT_SECRET = process.env.JWT_SECRET;
 
-// Authentication middleware - reads token from Authorization header
+const db = new Database();
+
+// The user fields shared by API responses and tokens
+const publicUser = (user) => ({
+  userId: user.id,
+  username: user.username,
+  email: user.email,
+  first_name: user.first_name,
+  last_name: user.last_name,
+  role: user.role || (user.is_admin ? 'admin' : 'user'), // Use new role field or fallback to is_admin
+  is_admin: user.is_admin, // Keep for backward compatibility
+  hide_goals: user.hide_goals,
+  hide_completed_tasks: user.hide_completed_tasks
+});
+
+const signToken = (user) => jwt.sign(
+  { ...publicUser(user), tokenVersion: user.token_version },
+  JWT_SECRET,
+  { expiresIn: '30d' }
+);
+
+// Authentication middleware - reads token from Authorization header, then loads the
+// user so deleted accounts, password changes and role changes take effect immediately
 const authenticateToken = (req, res, next) => {
   const authHeader = req.headers['authorization'];
   const token = authHeader && authHeader.split(' ')[1];
@@ -19,12 +42,21 @@ const authenticateToken = (req, res, next) => {
     return res.status(401).json({ error: 'Access token required' });
   }
 
-  jwt.verify(token, JWT_SECRET, (err, user) => {
+  jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'] }, (err, payload) => {
     if (err) {
-      return res.status(403).json({ error: 'Invalid or expired token' });
+      return res.status(401).json({ error: 'Invalid or expired token' });
     }
-    req.user = user;
-    next();
+
+    db.getUserById(payload.userId, (err, user) => {
+      if (err) {
+        return res.status(500).json({ error: 'Database error' });
+      }
+      if (!user || payload.tokenVersion !== user.token_version) {
+        return res.status(401).json({ error: 'Invalid or expired token' });
+      }
+      req.user = publicUser(user);
+      next();
+    });
   });
 };
 
@@ -92,11 +124,12 @@ const hasOwnerPrivileges = (user) => {
 
 module.exports = {
   authenticateToken,
+  publicUser,
+  signToken,
   validateLogin,
   validateList,
   validateTask,
   validateGoal,
   hasAdminPrivileges,
-  hasOwnerPrivileges,
-  JWT_SECRET
+  hasOwnerPrivileges
 };
