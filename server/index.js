@@ -196,7 +196,16 @@ const checkEmergencyReset = async () => {
         });
       });
 
+      // Whoever can set environment variables controls the server, and may have lost their MFA device too
+      await new Promise((resolve, reject) => {
+        db.disableMfa(user.id, true, (err) => {
+          if (err) reject(err);
+          else resolve();
+        });
+      });
+
       console.log(`✅ Password reset successful for: ${targetUser}`);
+      console.log('🔓 Two-factor authentication is off for this user');
       console.log('🔑 New password is now active');
       console.log('⚠️  IMPORTANT: Remove EMERGENCY_RESET_* environment variables immediately');
       console.log('⚠️  Then restart the server');

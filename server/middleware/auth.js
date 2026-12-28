@@ -23,7 +23,8 @@ const publicUser = (user) => ({
   role: user.role || (user.is_admin ? 'admin' : 'user'), // Use new role field or fallback to is_admin
   is_admin: user.is_admin, // Keep for backward compatibility
   hide_goals: user.hide_goals,
-  hide_completed_tasks: user.hide_completed_tasks
+  hide_completed_tasks: user.hide_completed_tasks,
+  mfa_enabled: user.mfa_enabled
 });
 
 const signToken = (user) => jwt.sign(

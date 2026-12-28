@@ -11,6 +11,9 @@ const failedLoginLimiter = (options) => rateLimit({
   ...options
 });
 
+// Looser limit per IP to stop one client trying many usernames
+const ipLimiter = failedLoginLimiter({ max: 50 });
+
 const loginLimiters = [
   // Everyone at home shares one public IP, so the strict limit is per IP and username:
   // one person's mistakes don't stop the rest of the household signing in
@@ -18,8 +21,16 @@ const loginLimiters = [
     max: 10,
     keyGenerator: (req) => `${ipKeyGenerator(req.ip)}|${req.body.username.toLowerCase()}`
   }),
-  // Looser limit per IP to stop one client trying many usernames
-  failedLoginLimiter({ max: 50 })
+  ipLimiter
 ];
 
-module.exports = { loginLimiters };
+// Per user from any address, for everything that checks an MFA code. Getting this far takes
+// the user's password or session, so a stranger can't use it to lock someone out
+const mfaLimiter = failedLoginLimiter({
+  max: 10,
+  keyGenerator: (req) => String(req.mfaUserId || req.user.userId),
+  requestWasSuccessful: (req, res) => res.statusCode < 400,
+  message: { error: 'Too many attempts, please try again later.' }
+});
+
+module.exports = { loginLimiters, ipLimiter, mfaLimiter };
