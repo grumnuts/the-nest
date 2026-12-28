@@ -21,9 +21,11 @@ const taskRoutes = require('./routes/tasks');
 const goalRoutes = require('./routes/goals');
 const userRoutes = require('./routes/users');
 const auditRoutes = require('./routes/audit');
+const Database = require('./database');
 
 const app = express();
 const PORT = process.env.PORT || 5000;
+const db = new Database();
 
 // Security headers
 app.use(helmet({
@@ -87,10 +89,7 @@ app.use('/api/audit', auditRoutes);
 // Health check endpoint
 app.get('/api/health', (req, res) => {
   try {
-    const Database = require('./database');
-    const testDb = new Database();
-
-    testDb.db.get('SELECT 1 as test', [], (err, row) => {
+    db.db.get('SELECT 1 as test', [], (err, row) => {
       if (err) {
         console.error('❌ Database health check failed:', err);
         res.status(500).json({
@@ -162,9 +161,6 @@ const checkEmergencyReset = async () => {
 
       console.log('\n🚨 🚨 🚨 EMERGENCY PASSWORD RESET 🚨 🚨 🚨');
       console.log(`🔐 User: ${targetUser}`);
-
-      const Database = require('./database');
-      const db = new Database();
 
       await new Promise(resolve => setTimeout(resolve, 2000));
 

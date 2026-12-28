@@ -32,6 +32,9 @@ try {
   }
 }
 
+// Each route file opens its own connection, but the schema is only set up by the first one
+let initialized = false;
+
 class Database {
   constructor() {
     console.log(`🗄️  Initializing database at: ${dbPath}`);
@@ -66,7 +69,10 @@ class Database {
         return;
       }
       
-      this.initialize();
+      if (!initialized) {
+        initialized = true;
+        this.initialize();
+      }
     });
   }
 
@@ -243,23 +249,20 @@ class Database {
 
       // Add role column to users table for multiple role support (user, admin, owner)
       this.db.run(`ALTER TABLE users ADD COLUMN role TEXT DEFAULT 'user'`, (err) => {
-        if (err && !err.message.includes('duplicate column name')) {
-          console.error('Error adding role column to users:', err);
+        if (err) {
+          // Column already exists: roles are in use, so they must not be recalculated
+          if (!err.message.includes('duplicate column name')) {
+            console.error('Error adding role column to users:', err);
+          }
         } else {
-          // Migrate existing is_admin values to role
-          this.db.run(`UPDATE users SET role = CASE 
-            WHEN is_admin = 1 THEN 'admin' 
-            ELSE 'user' 
+          // Column was just added: migrate existing is_admin values to role
+          this.db.run(`UPDATE users SET role = CASE
+            WHEN id = 1 THEN 'owner'
+            WHEN is_admin = 1 THEN 'admin'
+            ELSE 'user'
           END`, (migrationErr) => {
             if (migrationErr) {
               console.error('Error migrating is_admin to role:', migrationErr);
-            } else {
-              // Set the default admin account (ID 1) to owner role
-              this.db.run(`UPDATE users SET role = 'owner' WHERE id = 1`, (ownerErr) => {
-                if (ownerErr) {
-                  console.error('Error setting owner role for default admin:', ownerErr);
-                }
-              });
             }
           });
         }
