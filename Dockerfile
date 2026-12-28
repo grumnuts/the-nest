@@ -2,7 +2,7 @@
 # Supports linux/amd64 and linux/arm64
 
 # Use official Node.js images with multi-arch support
-FROM node:18-alpine AS base
+FROM node:26-alpine AS base
 # Install build dependencies for all architectures
 RUN apk add --no-cache python3 make g++
 
@@ -18,11 +18,11 @@ RUN npm run build
 FROM base AS backend
 WORKDIR /app/server
 COPY server/package*.json ./
-RUN npm ci --only=production
+RUN npm ci --omit=dev
 COPY server/ ./
 
 # Final production stage - Multi-architecture
-FROM node:18-alpine AS production
+FROM node:26-alpine AS production
 
 # Install runtime dependencies for all architectures
 RUN apk add --no-cache tzdata su-exec
