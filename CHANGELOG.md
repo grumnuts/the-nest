@@ -1,5 +1,8 @@
 ## [Unreleased]
 
+### ✨ New Features
+- **Two-factor authentication (optional)** — anyone can turn it on in Settings → Profile with an authenticator app (scan a QR code or type in a key). You get 10 one-time recovery codes in case you lose the app. Owners and admins can reset it for other users, and the emergency password reset turns it off
+
 > **Upgrading:** everyone has to sign in again once after this update. Back up `the_nest.db` first, and check that `DOCKER_ENV=true` is set — without it the database is not in your volume and is lost when the container is replaced.
 
 ### 🔒 Security
