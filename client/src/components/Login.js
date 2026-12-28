@@ -11,8 +11,10 @@ const Login = () => {
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [mfaToken, setMfaToken] = useState(null); // set while waiting for the authentication code
+  const [code, setCode] = useState('');
   
-  const { login } = useAuth();
+  const { login, loginWithCode } = useAuth();
   const navigate = useNavigate();
 
   const handleSubmit = async (e) => {
@@ -20,12 +22,18 @@ const Login = () => {
     setLoading(true);
     setError('');
 
-    const result = await login(username, password);
+    const result = mfaToken ? await loginWithCode(mfaToken, code) : await login(username, password);
     
     if (result.success) {
       navigate('/dashboard');
+    } else if (result.mfaToken) {
+      setMfaToken(result.mfaToken);
     } else {
       setError(result.error);
+      setCode('');
+      if (result.restart) {
+        setMfaToken(null);
+      }
     }
     
     setLoading(false);
@@ -52,6 +60,28 @@ const Login = () => {
               </div>
             )}
           
+          {mfaToken ? (
+            <div>
+              <label htmlFor="code" className="label">
+                Authentication code
+              </label>
+              <input
+                key="code"
+                id="code"
+                name="code"
+                type="text"
+                autoComplete="one-time-code"
+                autoFocus
+                required
+                className="input"
+                value={code}
+                onChange={(e) => setCode(e.target.value)}
+              />
+              <p className="mt-2 text-xs text-gray-400">
+                Enter the 6-digit code from your authenticator app, or a recovery code.
+              </p>
+            </div>
+          ) : (
           <div className="stack">
               <div>
                 <label htmlFor="username" className="label">
@@ -98,6 +128,7 @@ const Login = () => {
                 </div>
               </div>
             </div>
+          )}
 
             <div>
               <button
@@ -107,6 +138,15 @@ const Login = () => {
               >
                 {loading ? 'Signing in...' : 'Sign in'}
               </button>
+              {mfaToken && (
+                <button
+                  type="button"
+                  onClick={() => { setMfaToken(null); setCode(''); setError(''); }}
+                  className="btn-secondary w-full mt-2"
+                >
+                  Back
+                </button>
+              )}
             </div>
           </form>
         </div>

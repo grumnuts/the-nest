@@ -51,19 +51,43 @@ export const AuthProvider = ({ children }) => {
     }
   }, []);
 
+  // Store a new token for this device
+  const updateToken = (token) => {
+    localStorage.setItem('token', token);
+    axios.defaults.headers.common['Authorization'] = `Bearer ${token}`;
+  };
+
   const login = async (username, password) => {
     try {
       const response = await axios.post('/api/auth/login', { username, password });
-      const { token, user } = response.data;
+      if (response.data.mfaRequired) {
+        return { success: false, mfaToken: response.data.mfaToken };
+      }
 
-      localStorage.setItem('token', token);
-      axios.defaults.headers.common['Authorization'] = `Bearer ${token}`;
-      setUser(user);
+      updateToken(response.data.token);
+      setUser(response.data.user);
 
       return { success: true };
     } catch (error) {
       return {
         success: false,
+        error: error.response?.data?.error || 'Login failed'
+      };
+    }
+  };
+
+  // Second login step for users with two-factor authentication
+  const loginWithCode = async (mfaToken, code) => {
+    try {
+      const response = await axios.post('/api/auth/login/mfa', { mfaToken, code });
+      updateToken(response.data.token);
+      setUser(response.data.user);
+
+      return { success: true };
+    } catch (error) {
+      return {
+        success: false,
+        restart: error.response?.data?.restart,
         error: error.response?.data?.error || 'Login failed'
       };
     }
@@ -89,8 +113,10 @@ export const AuthProvider = ({ children }) => {
     user,
     loading,
     login,
+    loginWithCode,
     logout,
     updateUser,
+    updateToken,
   };
 
   return (

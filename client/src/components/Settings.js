@@ -5,10 +5,11 @@ import axios from 'axios';
 import { useAuth } from '../contexts/AuthContext';
 import Goals from './Goals';
 import ConfirmDialog from './ConfirmDialog';
+import MfaSettings from './MfaSettings';
 
 const Settings = () => {
   const navigate = useNavigate();
-  const { user: currentUser, updateUser } = useAuth();
+  const { user: currentUser, updateUser, updateToken } = useAuth();
   const goalsRef = useRef(null);
   const [activeTab, setActiveTab] = useState('profile');
   
@@ -31,6 +32,7 @@ const Settings = () => {
   const [editingUser, setEditingUser] = useState(null);
   const [newUser, setNewUser] = useState({ username: '', email: '', password: '', role: 'user', firstName: '', lastName: '' });
   const [userToDelete, setUserToDelete] = useState(null);
+  const [userToResetMfa, setUserToResetMfa] = useState(null);
   const [userSaveMessage, setUserSaveMessage] = useState('');
   const [userSaveStatus, setUserSaveStatus] = useState('success');
 
@@ -174,8 +176,7 @@ const Settings = () => {
       });
       
       if (response.data.token) {
-        localStorage.setItem('token', response.data.token);
-        axios.defaults.headers.common['Authorization'] = `Bearer ${response.data.token}`;
+        updateToken(response.data.token);
       }
       
       if (response.data.user && updateUser) {
@@ -226,6 +227,20 @@ const Settings = () => {
     }
   };
 
+  const confirmResetMfa = async () => {
+    try {
+      await axios.delete(`/api/users/${userToResetMfa.id}/mfa`);
+      fetchUsers();
+      setShowAddUser(false);
+      cancelEdit();
+    } catch (error) {
+      console.error('Error resetting two-factor authentication:', error);
+      showUserSaveMessage(error.response?.data?.error || 'Error resetting two-factor authentication', 'error');
+    } finally {
+      setUserToResetMfa(null);
+    }
+  };
+
   const cancelDeleteUser = () => {
     setUserToDelete(null);
   };
@@ -260,7 +275,7 @@ const Settings = () => {
     try {
       const d = detailsStr ? JSON.parse(detailsStr) : {};
       switch (eventType) {
-        case 'user.login': return 'Logged in';
+        case 'user.login': return `Logged in${d.mfa === 'recovery' ? ' with a recovery code' : ''}`;
         case 'user.logout': return 'Logged out';
         case 'user.login_failed': return `Failed login attempt${d.reason ? ` — ${d.reason.toLowerCase()}` : ''}`;
         case 'user.created': return `Created user "${d.username}"${d.role ? ` (${d.role})` : ''}`;
@@ -269,6 +284,9 @@ const Settings = () => {
         case 'user.profile_updated': return `Updated own profile${d.username ? ` — username: ${d.username}` : ''}`;
         case 'user.username_changed': return `Changed username from "${d.oldUsername}" to "${d.newUsername}"`;
         case 'user.password_changed': return 'Changed own password';
+        case 'user.mfa_enabled': return 'Turned on two-factor authentication';
+        case 'user.mfa_disabled': return 'Turned off two-factor authentication';
+        case 'user.mfa_reset': return `Reset two-factor authentication for "${d.targetUsername}"`;
         case 'user.email_changed': return `Changed email from "${d.oldEmail}" to "${d.newEmail}"`;
         case 'list.created': return `Created list "${d.name}"`;
         case 'list.updated': return `Updated list "${d.name}"`;
@@ -432,6 +450,8 @@ const Settings = () => {
                   )}
                 </div>
               </div>
+
+              <MfaSettings />
             </div>
           )}
 
@@ -633,8 +653,7 @@ const Settings = () => {
                               });
                               if (response.data.token) {
                                 // Editing your own account signs out other devices, not this one
-                                localStorage.setItem('token', response.data.token);
-                                axios.defaults.headers.common['Authorization'] = `Bearer ${response.data.token}`;
+                                updateToken(response.data.token);
                                 updateUser(response.data.user);
                               }
                               fetchUsers();
@@ -679,6 +698,15 @@ const Settings = () => {
                       >
                         Cancel
                       </button>
+                      {editingUser?.mfa_enabled === 1 && (
+                        <button
+                          type="button"
+                          onClick={() => setUserToResetMfa(editingUser)}
+                          className="btn-secondary flex-1 min-w-[120px]"
+                        >
+                          Reset Two-Factor
+                        </button>
+                      )}
                       {editingUser && (
                         <button
                           type="button"
@@ -803,6 +831,16 @@ const Settings = () => {
         cancelText="Cancel"
         onConfirm={confirmDeleteUser}
         onCancel={cancelDeleteUser}
+        type="delete"
+      />
+      <ConfirmDialog
+        isOpen={!!userToResetMfa}
+        title="Reset Two-Factor Authentication"
+        message={`Turn off two-factor authentication for "${userToResetMfa?.username}"? They will be signed out and can sign in with just their password.`}
+        confirmText="Reset"
+        cancelText="Cancel"
+        onConfirm={confirmResetMfa}
+        onCancel={() => setUserToResetMfa(null)}
         type="delete"
       />
     </>
