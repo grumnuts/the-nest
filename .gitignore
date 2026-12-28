@@ -85,6 +85,8 @@ tests/
 __tests__/
 *.test.js
 *.test.ts
+!server/tests/
+!server/tests/*.test.js
 coverage/
 
 # Documentation build

@@ -10,7 +10,7 @@ console.log(`📅 Current date: ${now.toLocaleDateString('en-AU', { timeZone: pr
 const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
-const rateLimit = require('express-rate-limit');
+const { rateLimit } = require('express-rate-limit');
 const morgan = require('morgan');
 const path = require('path');
 const bcrypt = require('bcryptjs');
@@ -21,14 +21,37 @@ const taskRoutes = require('./routes/tasks');
 const goalRoutes = require('./routes/goals');
 const userRoutes = require('./routes/users');
 const auditRoutes = require('./routes/audit');
+const { passwordError } = require('./middleware/auth');
+const Database = require('./database');
 
 const app = express();
 const PORT = process.env.PORT || 5000;
+const db = new Database();
+
+// Trust X-Forwarded-For only from proxies on private addresses (cloudflared, Docker), so
+// req.ip is the nearest public address and anything a client put in the header is ignored.
+// TRUST_PROXY can narrow this to specific addresses/subnets, a hop count, or "false".
+const trustProxy = process.env.TRUST_PROXY || 'loopback, linklocal, uniquelocal';
+if (trustProxy === 'false') {
+  app.set('trust proxy', false);
+} else {
+  app.set('trust proxy', /^\d+$/.test(trustProxy) ? Number(trustProxy) : trustProxy);
+}
 
 // Security headers
 app.use(helmet({
-  // Disable CSP here so React SPA loads correctly; configure explicitly if needed
-  contentSecurityPolicy: false,
+  // The built app only loads its own files; small images are inlined as data: URIs
+  contentSecurityPolicy: {
+    useDefaults: false,
+    directives: {
+      defaultSrc: ["'self'"],
+      imgSrc: ["'self'", 'data:'],
+      objectSrc: ["'none'"],
+      baseUri: ["'self'"],
+      formAction: ["'self'"],
+      frameAncestors: ["'self'"],
+    },
+  },
 }));
 
 // CORS configuration — never fall back to origin: true
@@ -57,17 +80,7 @@ const generalLimiter = rateLimit({
   message: { error: 'Too many requests, please try again later.' }
 });
 
-// Auth rate limit: 100 attempts per 15 minutes per IP
-const authLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  max: 100,
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: { error: 'Too many login attempts, please try again later.' }
-});
-
 app.use('/api/', generalLimiter);
-app.use('/api/auth/login', authLimiter);
 
 // Logging
 app.use(morgan('combined'));
@@ -87,10 +100,7 @@ app.use('/api/audit', auditRoutes);
 // Health check endpoint
 app.get('/api/health', (req, res) => {
   try {
-    const Database = require('./database');
-    const testDb = new Database();
-
-    testDb.db.get('SELECT 1 as test', [], (err, row) => {
+    db.db.get('SELECT 1 as test', [], (err, row) => {
       if (err) {
         console.error('❌ Database health check failed:', err);
         res.status(500).json({
@@ -126,17 +136,8 @@ if (process.env.NODE_ENV === 'production') {
   console.log(`🌐 Serving static files (NODE_ENV: ${process.env.NODE_ENV})`);
   app.use(express.static(path.join(__dirname, '..', 'public')));
 
-  app.get('/assets/:filename', (req, res) => {
-    res.sendFile(path.join(__dirname, '..', 'public', 'assets', req.params.filename));
-  });
-
-  app.get('/favicon.ico', (req, res) => {
-    res.sendFile(path.join(__dirname, '..', 'public', 'favicon.ico'));
-  });
-
-  app.get('/logo192.png', (req, res) => {
-    res.sendFile(path.join(__dirname, '..', 'public', 'logo192.png'));
-  });
+  // Every static file is served by express.static above, which refuses paths
+  // outside public/ — never build a file path from a request parameter here
 
   // Serve React app for any non-API routes
   app.get('*', (req, res) => {
@@ -164,16 +165,13 @@ const checkEmergencyReset = async () => {
       const newPassword = process.env.EMERGENCY_RESET_PASSWORD;
       const targetUser = process.env.EMERGENCY_RESET_USER;
 
-      if (newPassword.length < 8) {
-        console.error('❌ EMERGENCY_RESET_PASSWORD must be at least 8 characters');
+      if (passwordError(newPassword)) {
+        console.error(`❌ EMERGENCY_RESET_PASSWORD: ${passwordError(newPassword)}`);
         return;
       }
 
       console.log('\n🚨 🚨 🚨 EMERGENCY PASSWORD RESET 🚨 🚨 🚨');
       console.log(`🔐 User: ${targetUser}`);
-
-      const Database = require('./database');
-      const db = new Database();
 
       await new Promise(resolve => setTimeout(resolve, 2000));
 
@@ -192,8 +190,7 @@ const checkEmergencyReset = async () => {
       const hashedPassword = await bcrypt.hash(newPassword, 12);
 
       await new Promise((resolve, reject) => {
-        db.db.run('UPDATE users SET password_hash = ? WHERE username = ?',
-          [hashedPassword, targetUser], (err) => {
+        db.updateUserPassword(user.id, hashedPassword, (err) => {
           if (err) reject(err);
           else resolve();
         });
@@ -211,14 +208,16 @@ const checkEmergencyReset = async () => {
   }
 };
 
-// Start server
-app.listen(PORT, async () => {
-  console.log(`Server listening on port ${PORT}`);
+// Start server (not when loaded by the tests)
+if (require.main === module) {
+  app.listen(PORT, async () => {
+    console.log(`Server listening on port ${PORT}`);
 
-  await new Promise(resolve => setTimeout(resolve, 1000));
-  await checkEmergencyReset();
+    await new Promise(resolve => setTimeout(resolve, 1000));
+    await checkEmergencyReset();
 
-  console.log(`Server ready at http://localhost:${PORT}`);
-});
+    console.log(`Server ready at http://localhost:${PORT}`);
+  });
+}
 
 module.exports = app;

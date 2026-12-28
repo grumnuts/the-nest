@@ -1,7 +1,7 @@
 const express = require('express');
 const bcrypt = require('bcryptjs');
 const router = express.Router();
-const { authenticateToken, validateLogin, JWT_SECRET, hasAdminPrivileges, hasOwnerPrivileges } = require('../middleware/auth');
+const { authenticateToken, passwordError, publicUser, signToken, hasAdminPrivileges, hasOwnerPrivileges } = require('../middleware/auth');
 const { logAuditEvent } = require('../middleware/audit');
 const Database = require('../database');
 
@@ -39,8 +39,12 @@ router.post('/', authenticateToken, (req, res) => {
       return res.status(400).json({ error: 'Username, email, and password are required' });
     }
 
-    if (password.length < 8) {
-      return res.status(400).json({ error: 'Password must be at least 8 characters' });
+    if (passwordError(password)) {
+      return res.status(400).json({ error: passwordError(password) });
+    }
+
+    if (role === 'owner' && !hasOwnerPrivileges(user)) {
+      return res.status(403).json({ error: 'Only owners can grant the owner role' });
     }
     
     // Check if user already exists
@@ -123,14 +127,18 @@ router.put('/:id', authenticateToken, (req, res) => {
       if (targetUser.role === 'owner' && !hasOwnerPrivileges(adminUser)) {
         return res.status(403).json({ error: 'Only owners can edit owner accounts' });
       }
+
+      if (role === 'owner' && !hasOwnerPrivileges(adminUser)) {
+        return res.status(403).json({ error: 'Only owners can grant the owner role' });
+      }
       
       // Validate input
       if (!username || !email) {
         return res.status(400).json({ error: 'Username and email are required' });
       }
 
-      if (password && password.length < 8) {
-        return res.status(400).json({ error: 'Password must be at least 8 characters' });
+      if (password && passwordError(password)) {
+        return res.status(400).json({ error: passwordError(password) });
       }
       
       // Check if username/email already exists for another user
@@ -143,58 +151,53 @@ router.put('/:id', authenticateToken, (req, res) => {
           return res.status(400).json({ error: 'Username or email already exists' });
         }
         
-        // Update user
-        const userRole = (role === 'owner' || role === 'admin' || role === 'user') ? role : 'user';
-        const isAdmin = (userRole === 'admin' || userRole === 'owner') ? 1 : 0;
-        
+        // Update user, keeping the current role if none was given
+        const userRole = (role === 'owner' || role === 'admin' || role === 'user') ? role : targetUser.role;
+
+        const saveUser = (passwordHash) => {
+          db.updateUserAccount(targetUser.id, {
+            username, email, firstName: firstName || null, lastName: lastName || null, role: userRole, passwordHash
+          }, (err, changes) => {
+            if (err) {
+              return res.status(500).json({ error: 'Error updating user' });
+            }
+
+            if (changes === 0) {
+              return res.status(400).json({ error: 'Cannot remove the last owner' });
+            }
+
+            logAuditEvent(db, 'user.updated', req, {
+              targetUserId: targetUser.id, targetUsername: username, role: userRole, ...(passwordHash && { passwordChanged: true })
+            });
+
+            if (targetUser.id !== adminUserId) {
+              return res.json({ message: 'User updated successfully' });
+            }
+
+            // Changing your own password or role invalidates your tokens, so give this device a new one
+            db.getUserById(adminUserId, (err, updatedUser) => {
+              if (err || !updatedUser) {
+                return res.status(500).json({ error: 'Error fetching updated user' });
+              }
+              res.json({
+                message: 'User updated successfully',
+                token: signToken(updatedUser),
+                user: { id: updatedUser.id, ...publicUser(updatedUser) }
+              });
+            });
+          });
+        };
+
         if (password) {
           // Hash new password
           bcrypt.hash(password, 10, (err, hash) => {
             if (err) {
               return res.status(500).json({ error: 'Error hashing password' });
             }
-            
-            // Update user with new password
-            db.updateUser(parseInt(id), username, email, firstName || null, lastName || null, (err) => {
-              if (err) {
-                return res.status(500).json({ error: 'Error updating user' });
-              }
-              
-              // Update password separately
-              db.updateUserPassword(parseInt(id), hash, (err) => {
-                if (err) {
-                  return res.status(500).json({ error: 'Error updating password' });
-                }
-                
-                // Update role
-                db.db.run('UPDATE users SET role = ?, is_admin = ? WHERE id = ?', [userRole, isAdmin, id], (err) => {
-                  if (err) {
-                    return res.status(500).json({ error: 'Error updating user role' });
-                  }
-
-                  res.json({ message: 'User updated successfully' });
-                  logAuditEvent(db, 'user.updated', req, { targetUserId: parseInt(id), targetUsername: username, role: userRole, passwordChanged: true });
-                });
-              });
-            });
+            saveUser(hash);
           });
         } else {
-          // Update user without password change
-          db.updateUser(parseInt(id), username, email, firstName || null, lastName || null, (err) => {
-            if (err) {
-              return res.status(500).json({ error: 'Error updating user' });
-            }
-
-            // Update role
-            db.db.run('UPDATE users SET role = ?, is_admin = ? WHERE id = ?', [userRole, isAdmin, id], (err) => {
-              if (err) {
-                return res.status(500).json({ error: 'Error updating user role' });
-              }
-
-              res.json({ message: 'User updated successfully' });
-              logAuditEvent(db, 'user.updated', req, { targetUserId: parseInt(id), targetUsername: username, role: userRole });
-            });
-          });
+          saveUser(null);
         }
       });
     });
@@ -236,9 +239,13 @@ router.delete('/:id', authenticateToken, (req, res) => {
       }
 
       // Delete user
-      db.db.run('DELETE FROM users WHERE id = ?', [id], function(err) {
+      db.deleteUser(targetUser.id, (err, changes) => {
         if (err) {
           return res.status(500).json({ error: 'Error deleting user' });
+        }
+
+        if (changes === 0) {
+          return res.status(400).json({ error: 'Cannot remove the last owner' });
         }
 
         res.json({ message: 'User deleted successfully' });

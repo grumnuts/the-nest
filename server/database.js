@@ -18,7 +18,8 @@ function localNow() {
 // Use /app/data directory in Docker, local directory otherwise
 // Rely on explicit DOCKER_ENV flag rather than heuristics
 const isDocker = process.env.DOCKER_ENV === 'true';
-const dataDir = isDocker ? '/app/data' : __dirname;
+// NEST_DATA_DIR overrides both, so tests never touch a real database
+const dataDir = process.env.NEST_DATA_DIR || (isDocker ? '/app/data' : __dirname);
 const dbPath = path.join(dataDir, 'the_nest.db');
 try {
   if (!fs.existsSync(dataDir)) {
@@ -31,6 +32,9 @@ try {
     process.exit(1);
   }
 }
+
+// Each route file opens its own connection, but the schema is only set up by the first one
+let initialized = false;
 
 class Database {
   constructor() {
@@ -66,7 +70,10 @@ class Database {
         return;
       }
       
-      this.initialize();
+      if (!initialized) {
+        initialized = true;
+        this.initialize();
+      }
     });
   }
 
@@ -243,25 +250,38 @@ class Database {
 
       // Add role column to users table for multiple role support (user, admin, owner)
       this.db.run(`ALTER TABLE users ADD COLUMN role TEXT DEFAULT 'user'`, (err) => {
-        if (err && !err.message.includes('duplicate column name')) {
-          console.error('Error adding role column to users:', err);
+        if (err) {
+          // Column already exists: roles are in use, so they must not be recalculated
+          if (!err.message.includes('duplicate column name')) {
+            console.error('Error adding role column to users:', err);
+          }
         } else {
-          // Migrate existing is_admin values to role
-          this.db.run(`UPDATE users SET role = CASE 
-            WHEN is_admin = 1 THEN 'admin' 
-            ELSE 'user' 
+          // Column was just added: migrate existing is_admin values to role
+          this.db.run(`UPDATE users SET role = CASE
+            WHEN id = 1 THEN 'owner'
+            WHEN is_admin = 1 THEN 'admin'
+            ELSE 'user'
           END`, (migrationErr) => {
             if (migrationErr) {
               console.error('Error migrating is_admin to role:', migrationErr);
-            } else {
-              // Set the default admin account (ID 1) to owner role
-              this.db.run(`UPDATE users SET role = 'owner' WHERE id = 1`, (ownerErr) => {
-                if (ownerErr) {
-                  console.error('Error setting owner role for default admin:', ownerErr);
-                }
-              });
             }
           });
+        }
+      });
+
+      // Add token_version column to users table — bumped to invalidate a user's existing tokens
+      this.db.run(`ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 0`, (err) => {
+        if (err && !err.message.includes('duplicate column name')) {
+          console.error('Error adding token_version column to users:', err);
+        }
+      });
+
+      // Only owners can grant the owner role, so make sure an existing database has one
+      this.db.run(`UPDATE users SET role = 'owner'
+        WHERE id = (SELECT MIN(id) FROM users WHERE is_admin = 1)
+        AND NOT EXISTS (SELECT 1 FROM users WHERE role = 'owner')`, (err) => {
+        if (err) {
+          console.error('Error ensuring an owner exists:', err);
         }
       });
 
@@ -397,8 +417,9 @@ class Database {
     stmt.finalize();
   }
 
+  // Changing the password also invalidates the user's existing tokens
   updateUserPassword(userId, newPasswordHash, callback) {
-    const stmt = this.db.prepare('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?');
+    const stmt = this.db.prepare('UPDATE users SET password_hash = ?, token_version = token_version + 1, updated_at = ? WHERE id = ?');
     stmt.run([newPasswordHash, localNow(), userId], function(err) {
       callback(err, this ? this.changes : 0);
     });
@@ -408,6 +429,37 @@ class Database {
   updateUser(userId, username, email, firstName = null, lastName = null, callback) {
     const stmt = this.db.prepare('UPDATE users SET username = ?, email = ?, first_name = ?, last_name = ?, updated_at = ? WHERE id = ?');
     stmt.run([username, email, firstName, lastName, localNow(), userId], function(err) {
+      callback(err, this ? this.changes : 0);
+    });
+    stmt.finalize();
+  }
+
+  // Admin edit of a whole account in one statement. passwordHash is null to keep the current password.
+  // A new password or role invalidates the user's existing tokens.
+  // Changes nothing (changes === 0) if it would leave no owner.
+  updateUserAccount(userId, { username, email, firstName, lastName, role, passwordHash }, callback) {
+    const isAdmin = (role === 'admin' || role === 'owner') ? 1 : 0;
+    const stmt = this.db.prepare(`
+      UPDATE users
+      SET username = ?, email = ?, first_name = ?, last_name = ?,
+          token_version = token_version + (? IS NOT NULL OR role IS NOT ?),
+          password_hash = COALESCE(?, password_hash), role = ?, is_admin = ?, updated_at = ?
+      WHERE id = ?
+      AND (role IS NOT 'owner' OR ? = 'owner' OR (SELECT COUNT(*) FROM users WHERE role = 'owner') > 1)
+    `);
+    stmt.run([username, email, firstName, lastName, passwordHash, role, passwordHash, role, isAdmin, localNow(), userId, role], function(err) {
+      callback(err, this ? this.changes : 0);
+    });
+    stmt.finalize();
+  }
+
+  // Deletes nothing (changes === 0) if it would leave no owner
+  deleteUser(userId, callback) {
+    const stmt = this.db.prepare(`
+      DELETE FROM users WHERE id = ?
+      AND (role IS NOT 'owner' OR (SELECT COUNT(*) FROM users WHERE role = 'owner') > 1)
+    `);
+    stmt.run([userId], function(err) {
       callback(err, this ? this.changes : 0);
     });
     stmt.finalize();
@@ -699,21 +751,21 @@ class Database {
     stmt.finalize();
   }
 
-  removeTaskCompletion(completionId, callback) {
-    const stmt = this.db.prepare('DELETE FROM task_completions WHERE id = ?');
-    stmt.run([completionId], function(err) {
+  removeTaskCompletion(completionId, taskId, callback) {
+    const stmt = this.db.prepare('DELETE FROM task_completions WHERE id = ? AND task_id = ?');
+    stmt.run([completionId, taskId], function(err) {
       callback(err, this ? this.changes : 0);
     });
     stmt.finalize();
   }
 
-  updateTaskSortOrder(taskId, sortOrder, callback) {
+  updateTaskSortOrder(taskId, listId, sortOrder, callback) {
     const stmt = this.db.prepare(`
       UPDATE tasks 
       SET sort_order = ?, updated_at = ? 
-      WHERE id = ?
+      WHERE id = ? AND list_id = ?
     `);
-    stmt.run([sortOrder, localNow(), taskId], function(err) {
+    stmt.run([sortOrder, localNow(), taskId, listId], function(err) {
       callback(err, this ? this.changes : 0);
     });
     stmt.finalize();

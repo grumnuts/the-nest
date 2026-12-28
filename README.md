@@ -64,6 +64,7 @@ volumes:
 | `DOCKER_ENV` | **Yes (Docker)** | `false` | Set to `true` when running in Docker to use `/app/data` for the database |
 | `TZ` | No | `UTC` | Timezone for date/time operations (e.g. `Australia/Sydney`, `America/New_York`, `Europe/London`) |
 | `PORT` | No | `5000` | Server port |
+| `TRUST_PROXY` | No | private addresses | Which proxies may set the client address (see below) |
 | `PUID` | No | `1001` | User ID for file permissions (Docker/Linux only) |
 | `PGID` | No | `1001` | Group ID for file permissions (Docker/Linux only) |
 | `EMERGENCY_RESET_PASSWORD` | No | — | Emergency password reset (see below) |
@@ -72,6 +73,8 @@ volumes:
 > **TZ (Timezone)**: Critical for weekly/monthly/quarterly goals to reset at the correct time. Use your local timezone (e.g. `Australia/Sydney` for AEDT/AEST, `America/Los_Angeles` for PST/PDT). If left as `UTC`, goals may appear to reset early or late due to the time offset.
 
 > **DOCKER_ENV**: This flag tells the server to store the database in `/app/data` (your mounted volume). Without it, the database is written next to the server files and will be lost on container restart.
+
+> **TRUST_PROXY**: Rate limits and the audit log need the real client address. By default `X-Forwarded-For` is accepted from proxies on private addresses, which suits Cloudflare Tunnel and other proxies on your network. If people on your network can also reach the port directly, set it to your proxy's address or subnet (e.g. `172.18.0.5`) so they can't fake theirs. Use `false` if there is no proxy.
 
 > **PUID/PGID**: Only needed if you have volume permission issues on Linux. Set to match your host user (e.g. `1000`).
 
@@ -99,8 +102,9 @@ docker logs the-nest
 ## Security
 
 - `JWT_SECRET` **must** be set — the server will not start without it
-- Rate limiting is applied to all API endpoints (stricter on login)
-- Security headers (HSTS, X-Frame-Options, X-Content-Type-Options, etc.) are enabled via Helmet
+- Rate limiting is applied to all API endpoints (stricter on failed logins)
+- Changing a password or role, or deleting a user, ends that user's sessions
+- Security headers (Content-Security-Policy, HSTS, X-Frame-Options, X-Content-Type-Options, etc.) are enabled via Helmet
 - All database queries use parameterized statements (SQL injection protection)
 - Input is validated and sanitized on all endpoints
 
@@ -175,7 +179,7 @@ You should see:
 
 ### Important Notes
 
-- **Minimum password length**: 8 characters required
+- **Password length**: 8 to 128 characters
 - **Security**: The password is hashed immediately on startup
 - **One-Time Use**: The reset only happens when both environment variables are present
 - **No API Endpoint**: This is a server-side only process — it cannot be triggered remotely
