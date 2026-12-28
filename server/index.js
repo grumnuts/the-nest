@@ -40,8 +40,18 @@ if (trustProxy === 'false') {
 
 // Security headers
 app.use(helmet({
-  // Disable CSP here so React SPA loads correctly; configure explicitly if needed
-  contentSecurityPolicy: false,
+  // The built app only loads its own files; small images are inlined as data: URIs
+  contentSecurityPolicy: {
+    useDefaults: false,
+    directives: {
+      defaultSrc: ["'self'"],
+      imgSrc: ["'self'", 'data:'],
+      objectSrc: ["'none'"],
+      baseUri: ["'self'"],
+      formAction: ["'self'"],
+      frameAncestors: ["'self'"],
+    },
+  },
 }));
 
 // CORS configuration — never fall back to origin: true

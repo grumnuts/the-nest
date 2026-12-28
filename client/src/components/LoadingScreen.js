@@ -20,13 +20,12 @@ const LoadingScreen = () => {
         </h1>
         
         <div style={{ marginBottom: '30px' }}>
-          <div style={{
+          <div className="animate-spin" style={{
             width: '40px',
             height: '40px',
             border: '4px solid #7c3aed',
             borderTop: '4px solid transparent',
             borderRadius: '50%',
-            animation: 'spin 1s linear infinite',
             margin: '0 auto 20px'
           }} />
         </div>
@@ -39,13 +38,6 @@ const LoadingScreen = () => {
           Preparing your task management experience
         </p>
       </div>
-      
-      <style jsx>{`
-        @keyframes spin {
-          0% { transform: rotate(0deg); }
-          100% { transform: rotate(360deg); }
-        }
-      `}</style>
     </div>
   );
 };

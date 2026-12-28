@@ -12,6 +12,8 @@ WORKDIR /app/client
 COPY client/package*.json ./
 RUN npm ci --legacy-peer-deps
 COPY client/ ./
+# Keep all scripts in files: the Content-Security-Policy blocks inline scripts
+ENV INLINE_RUNTIME_CHUNK=false
 RUN npm run build
 
 # Backend stage
