@@ -126,17 +126,8 @@ if (process.env.NODE_ENV === 'production') {
   console.log(`🌐 Serving static files (NODE_ENV: ${process.env.NODE_ENV})`);
   app.use(express.static(path.join(__dirname, '..', 'public')));
 
-  app.get('/assets/:filename', (req, res) => {
-    res.sendFile(path.join(__dirname, '..', 'public', 'assets', req.params.filename));
-  });
-
-  app.get('/favicon.ico', (req, res) => {
-    res.sendFile(path.join(__dirname, '..', 'public', 'favicon.ico'));
-  });
-
-  app.get('/logo192.png', (req, res) => {
-    res.sendFile(path.join(__dirname, '..', 'public', 'logo192.png'));
-  });
+  // Every static file is served by express.static above, which refuses paths
+  // outside public/ — never build a file path from a request parameter here
 
   // Serve React app for any non-API routes
   app.get('*', (req, res) => {
