@@ -1,7 +1,7 @@
 const express = require('express');
 const bcrypt = require('bcryptjs');
 const router = express.Router();
-const { authenticateToken, publicUser, signToken, hasAdminPrivileges, hasOwnerPrivileges } = require('../middleware/auth');
+const { authenticateToken, passwordError, publicUser, signToken, hasAdminPrivileges, hasOwnerPrivileges } = require('../middleware/auth');
 const { logAuditEvent } = require('../middleware/audit');
 const Database = require('../database');
 
@@ -39,8 +39,8 @@ router.post('/', authenticateToken, (req, res) => {
       return res.status(400).json({ error: 'Username, email, and password are required' });
     }
 
-    if (password.length < 8) {
-      return res.status(400).json({ error: 'Password must be at least 8 characters' });
+    if (passwordError(password)) {
+      return res.status(400).json({ error: passwordError(password) });
     }
 
     if (role === 'owner' && !hasOwnerPrivileges(user)) {
@@ -137,8 +137,8 @@ router.put('/:id', authenticateToken, (req, res) => {
         return res.status(400).json({ error: 'Username and email are required' });
       }
 
-      if (password && password.length < 8) {
-        return res.status(400).json({ error: 'Password must be at least 8 characters' });
+      if (password && passwordError(password)) {
+        return res.status(400).json({ error: passwordError(password) });
       }
       
       // Check if username/email already exists for another user

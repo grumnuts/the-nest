@@ -21,6 +21,7 @@ const taskRoutes = require('./routes/tasks');
 const goalRoutes = require('./routes/goals');
 const userRoutes = require('./routes/users');
 const auditRoutes = require('./routes/audit');
+const { passwordError } = require('./middleware/auth');
 const Database = require('./database');
 
 const app = express();
@@ -154,8 +155,8 @@ const checkEmergencyReset = async () => {
       const newPassword = process.env.EMERGENCY_RESET_PASSWORD;
       const targetUser = process.env.EMERGENCY_RESET_USER;
 
-      if (newPassword.length < 8) {
-        console.error('❌ EMERGENCY_RESET_PASSWORD must be at least 8 characters');
+      if (passwordError(newPassword)) {
+        console.error(`❌ EMERGENCY_RESET_PASSWORD: ${passwordError(newPassword)}`);
         return;
       }
 

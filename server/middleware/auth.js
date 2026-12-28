@@ -73,6 +73,18 @@ const validateLogin = [
   }
 ];
 
+// Checks a new password; returns an error message, or null if it is acceptable.
+// 128 is the longest password validateLogin accepts.
+const passwordError = (password) => {
+  if (typeof password !== 'string' || password.length < 8) {
+    return 'Password must be at least 8 characters';
+  }
+  if (password.length > 128) {
+    return 'Password must be at most 128 characters';
+  }
+  return null;
+};
+
 const validateList = [
   body('name').isLength({ min: 1, max: 100 }).trim().escape(),
   body('description').optional().isLength({ max: 500 }).trim().escape(),
@@ -127,6 +139,7 @@ module.exports = {
   publicUser,
   signToken,
   validateLogin,
+  passwordError,
   validateList,
   validateTask,
   validateGoal,

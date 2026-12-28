@@ -1,6 +1,6 @@
 const express = require('express');
 const bcrypt = require('bcryptjs');
-const { validateLogin, authenticateToken, publicUser, signToken } = require('../middleware/auth');
+const { validateLogin, authenticateToken, passwordError, publicUser, signToken } = require('../middleware/auth');
 const { logAuditEvent, getClientIp } = require('../middleware/audit');
 const { loginLimiters } = require('../middleware/rateLimit');
 const Database = require('../database');
@@ -74,7 +74,7 @@ router.post('/change-username', authenticateToken, async (req, res) => {
     const userId = req.user.userId;
 
     // Validate input
-    if (!newUsername || !password) {
+    if (!newUsername || typeof newUsername !== 'string' || !password || typeof password !== 'string') {
       return res.status(400).json({ error: 'New username and current password are required' });
     }
 
@@ -150,6 +150,15 @@ router.post('/change-password', authenticateToken, async (req, res) => {
     const { currentPassword, newPassword } = req.body;
     const userId = req.user.userId;
 
+    // Validate input
+    if (typeof currentPassword !== 'string') {
+      return res.status(400).json({ error: 'Current password is required' });
+    }
+
+    if (passwordError(newPassword)) {
+      return res.status(400).json({ error: passwordError(newPassword) });
+    }
+
     // Get current user data
     db.getUserById(userId, async (err, user) => {
       if (err) {
@@ -204,7 +213,7 @@ router.post('/change-email', authenticateToken, async (req, res) => {
     const userId = req.user.userId;
 
     // Validate input
-    if (!newEmail || !password) {
+    if (!newEmail || !password || typeof password !== 'string') {
       return res.status(400).json({ error: 'New email and current password are required' });
     }
 
