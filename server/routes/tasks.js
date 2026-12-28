@@ -218,7 +218,7 @@ router.patch('/:id/undo', authenticateToken, (req, res) => {
 
       // Remove the user's last completion
       const lastUserCompletion = userCompletions[0];
-      db.removeTaskCompletion(lastUserCompletion.id, (err, changes) => {
+      db.removeTaskCompletion(lastUserCompletion.id, taskId, (err, changes) => {
         if (err) {
           return res.status(500).json({ error: 'Error removing completion' });
         }
@@ -498,7 +498,7 @@ router.delete('/:taskId/completions/:completionId', authenticateToken, (req, res
       }
 
       // Delete the completion
-      db.removeTaskCompletion(completionId, (err, changes) => {
+      db.removeTaskCompletion(completionId, taskId, (err, changes) => {
         if (err) {
           return res.status(500).json({ error: 'Error deleting completion' });
         }
@@ -584,7 +584,7 @@ router.post('/reorder/:listId', authenticateToken, (req, res) => {
     const totalUpdates = taskIds.length;
     
     taskIds.forEach((taskId, index) => {
-      db.updateTaskSortOrder(taskId, index, (err, changes) => {
+      db.updateTaskSortOrder(taskId, listId, index, (err, changes) => {
         if (err) {
           console.error(`Error updating sort order for task ${taskId}:`, err);
           return res.status(500).json({ error: 'Error updating task order' });

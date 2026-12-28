@@ -751,21 +751,21 @@ class Database {
     stmt.finalize();
   }
 
-  removeTaskCompletion(completionId, callback) {
-    const stmt = this.db.prepare('DELETE FROM task_completions WHERE id = ?');
-    stmt.run([completionId], function(err) {
+  removeTaskCompletion(completionId, taskId, callback) {
+    const stmt = this.db.prepare('DELETE FROM task_completions WHERE id = ? AND task_id = ?');
+    stmt.run([completionId, taskId], function(err) {
       callback(err, this ? this.changes : 0);
     });
     stmt.finalize();
   }
 
-  updateTaskSortOrder(taskId, sortOrder, callback) {
+  updateTaskSortOrder(taskId, listId, sortOrder, callback) {
     const stmt = this.db.prepare(`
       UPDATE tasks 
       SET sort_order = ?, updated_at = ? 
-      WHERE id = ?
+      WHERE id = ? AND list_id = ?
     `);
-    stmt.run([sortOrder, localNow(), taskId], function(err) {
+    stmt.run([sortOrder, localNow(), taskId, listId], function(err) {
       callback(err, this ? this.changes : 0);
     });
     stmt.finalize();
