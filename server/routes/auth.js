@@ -2,13 +2,14 @@ const express = require('express');
 const bcrypt = require('bcryptjs');
 const { validateLogin, authenticateToken, publicUser, signToken } = require('../middleware/auth');
 const { logAuditEvent, getClientIp } = require('../middleware/audit');
+const { loginLimiters } = require('../middleware/rateLimit');
 const Database = require('../database');
 
 const router = express.Router();
 const db = new Database();
 
 // Login user
-router.post('/login', validateLogin, (req, res) => {
+router.post('/login', validateLogin, loginLimiters, (req, res) => {
   const { username, password } = req.body;
 
   const auditLogin = (eventType, userId, details) => {

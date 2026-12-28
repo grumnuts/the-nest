@@ -10,7 +10,7 @@ console.log(`📅 Current date: ${now.toLocaleDateString('en-AU', { timeZone: pr
 const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
-const rateLimit = require('express-rate-limit');
+const { rateLimit } = require('express-rate-limit');
 const morgan = require('morgan');
 const path = require('path');
 const bcrypt = require('bcryptjs');
@@ -26,6 +26,16 @@ const Database = require('./database');
 const app = express();
 const PORT = process.env.PORT || 5000;
 const db = new Database();
+
+// Trust X-Forwarded-For only from proxies on private addresses (cloudflared, Docker), so
+// req.ip is the nearest public address and anything a client put in the header is ignored.
+// TRUST_PROXY can narrow this to specific addresses/subnets, a hop count, or "false".
+const trustProxy = process.env.TRUST_PROXY || 'loopback, linklocal, uniquelocal';
+if (trustProxy === 'false') {
+  app.set('trust proxy', false);
+} else {
+  app.set('trust proxy', /^\d+$/.test(trustProxy) ? Number(trustProxy) : trustProxy);
+}
 
 // Security headers
 app.use(helmet({
@@ -59,17 +69,7 @@ const generalLimiter = rateLimit({
   message: { error: 'Too many requests, please try again later.' }
 });
 
-// Auth rate limit: 100 attempts per 15 minutes per IP
-const authLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  max: 100,
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: { error: 'Too many login attempts, please try again later.' }
-});
-
 app.use('/api/', generalLimiter);
-app.use('/api/auth/login', authLimiter);
 
 // Logging
 app.use(morgan('combined'));
